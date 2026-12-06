@@ -14,10 +14,10 @@ commands:
 executors:
   go:
     docker:
-      - image: alexfalkowski/go:5.27
+      - image: alexfalkowski/go:5.28
   release:
     docker:
-      - image: alexfalkowski/release:8.55
+      - image: alexfalkowski/release:8.57
   alpine:
     docker:
       - image: alpine:latest
