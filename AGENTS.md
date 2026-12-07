@@ -5,14 +5,12 @@ coverage profiles into a single profile.
 
 ## Shared guidance
 
-Use `bin/AGENTS.md` for shared skills and cross-repository defaults.
+Use [bin/AGENTS.md](bin/AGENTS.md) for shared skills and cross-repository defaults.
 
 ## Accepted design
 
-Read the [accepted-design index](docs/agents/accepted-design.md) and the relevant
-area files before proposing a change or recording a finding or audit entry.
-Apply each decision within its documented scope and record new owner-accepted
-decisions in the relevant area file.
+See the [accepted-design index](docs/agents/accepted-design.md) for the local CLI
+and coverage-merge contracts.
 
 ## Repo map
 
