@@ -17,7 +17,7 @@ executors:
       - image: alexfalkowski/go:5.37
   release:
     docker:
-      - image: alexfalkowski/release:8.66
+      - image: alexfalkowski/release:8.67
   alpine:
     docker:
       - image: alpine:latest
