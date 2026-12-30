@@ -14,7 +14,7 @@ commands:
 executors:
   go:
     docker:
-      - image: alexfalkowski/go:5.45
+      - image: alexfalkowski/go:5.46
   release:
     docker:
       - image: alexfalkowski/release:8.71
