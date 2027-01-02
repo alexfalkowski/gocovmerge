@@ -1,2 +1,2 @@
-// Package cmd orchestrates the high-level coverage merge flow used by the CLI.
+// Package cmd runs the gocovmerge CLI and returns its process exit status.
 package cmd

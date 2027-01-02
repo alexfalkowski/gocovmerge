@@ -18,7 +18,7 @@ const (
 )
 
 // RunFunc executes the CLI with the supplied arguments and stdio writers.
-type RunFunc func(args []string, stdout, stderr io.Writer) int
+type RunFunc func(stdout, stderr io.Writer, args []string) int
 
 // RunScenario describes one CLI test case that writes merged output to stdout.
 type RunScenario struct {
@@ -110,7 +110,7 @@ func ExecuteRun(t *testing.T, run RunFunc, args []string, stdoutWriter io.Writer
 	}
 
 	var stderr bytes.Buffer
-	exitCode := run(args, stdoutWriter, &stderr)
+	exitCode := run(stdoutWriter, &stderr, args)
 
 	return exitCode, stdout.String(), stderr.String()
 }

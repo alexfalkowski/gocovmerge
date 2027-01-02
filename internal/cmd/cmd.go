@@ -1,42 +1,59 @@
 package cmd
 
 import (
-	"fmt"
-	"io"
+	"errors"
 
 	"github.com/alexfalkowski/gocovmerge/v2/internal/cover"
+	"github.com/alexfalkowski/gocovmerge/v2/internal/flag"
+	"github.com/alexfalkowski/gocovmerge/v2/internal/io"
+	"github.com/alexfalkowski/gocovmerge/v2/internal/log"
+	"github.com/alexfalkowski/gocovmerge/v2/internal/parser"
+	"github.com/alexfalkowski/gocovmerge/v2/internal/path"
 )
 
-// Run parses and merges one or more Go coverage profiles and writes the merged
-// profile to out.
-//
-// files should contain paths to files produced by `go test -coverprofile`.
-// Profiles are merged by filename; blocks are combined according to the profile
-// mode (set, count, atomic).
-//
-// It returns an error if any input profile cannot be parsed, if profiles cannot
-// be merged (for example, due to mismatched modes, incompatible blocks, or
-// inconsistent statement counts), or if the merged output cannot be written.
-func Run(files []string, out io.Writer) error {
-	var merged []*cover.Profile
+// Run executes the CLI with args, writing coverage to stdout unless -o is set.
+// It returns 0 for success or help and 1 for errors, with diagnostics on stderr.
+// Cleanup requested with -delete starts only after the output file is committed.
+func Run(stdout, stderr io.Writer, args []string) int {
+	logger := log.NewLogger(stderr)
 
-	for _, file := range files {
-		profiles, err := cover.ParseProfiles(file)
-		if err != nil {
-			return fmt.Errorf("failed to parse profiles: %w", err)
+	v, err := flag.Parse(args, stderr)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
 		}
 
-		for _, p := range profiles {
-			merged, err = cover.AddProfile(merged, p)
-			if err != nil {
-				return fmt.Errorf("failed to add profile: %w", err)
-			}
+		return 1
+	}
+
+	files, err := v.Files()
+	if err != nil {
+		logger.Error(err.Error())
+		return 1
+	}
+
+	var inputs path.MergedFiles
+	if v.Delete() {
+		inputs = make(path.MergedFiles, len(files))
+	}
+
+	out := io.Output(v.Out(), stdout)
+	if err := cover.Merge(parser.Files(files, inputs), out); err != nil {
+		logger.Error(err.Error())
+		return 1
+	}
+
+	if err := out.Close(); err != nil {
+		logger.Error(err.Error())
+		return 1
+	}
+
+	if v.Delete() {
+		if err := inputs.Delete(v.Out()); err != nil {
+			logger.Error("output saved but failed to delete inputs", "error", err)
+			return 1
 		}
 	}
 
-	if err := cover.WriteProfiles(merged, out); err != nil {
-		return fmt.Errorf("failed to write profile: %w", err)
-	}
-
-	return nil
+	return 0
 }

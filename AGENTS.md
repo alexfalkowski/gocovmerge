@@ -14,11 +14,12 @@ and coverage-merge contracts.
 
 ## Repo map
 
-- `main.go`: CLI entrypoint. Parses flags, resolves input files, constructs the output writer, runs the merge, and finalizes file output.
-- `internal/cmd`: high-level merge pipeline (`cmd.Run(files, out)`).
-- `internal/cover`: parse/merge/write logic on top of `golang.org/x/tools/cover`.
+- `main.go` passes the process streams and arguments to `cmd.Run` and exits with its status.
+- `internal/cmd` coordinates input selection, merging, output commit, optional cleanup and diagnostics via `cmd.Run(stdout, stderr, args)`.
+- `internal/parser` reads regular files in bounded parallel batches, processes other inputs individually, yields profiles in input order and tracks inputs for `-delete`.
+- `internal/cover` decodes, validates, merges and writes profiles using `golang.org/x/tools/cover`.
 - `internal/flag`: CLI flags and input selection.
-- `internal/path`: recursive file discovery with regexp filtering and optional excluded path.
+- `internal/path`: recursive file discovery, output exclusion and cleanup of merged inputs.
 - `internal/io`: stdout writer or buffered file writer committed on `Close()`.
 - `internal/log`: `slog` logger constructor for CLI diagnostics.
 - `bin/`: git submodule with shared build/CI tooling. Most `make` targets depend on it.
@@ -36,6 +37,7 @@ Useful commands:
 - `make lint`: run repository linting
 - `make sec`: run repository security checks
 - `make specs`: run the repository test target
+- `make benchmark package=internal/cmd`: benchmark the CLI with different input counts
 - `make coverage`: post-process `test/reports/profile.cov`
 
 Tests currently live in:

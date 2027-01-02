@@ -1,28 +1,74 @@
 package path
 
 import (
+	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 )
+
+// MergedFiles records the identities of regular files that contributed coverage.
+// A nil map disables tracking.
+type MergedFiles map[string]fs.FileInfo
+
+// Delete removes recorded inputs after the output has been committed.
+// It skips the new output, including aliases, and stops on the first error.
+func (files MergedFiles) Delete(output string) error {
+	out, err := os.Stat(output)
+	if err != nil {
+		return err
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		original := files[name]
+		current, err := os.Lstat(name)
+		if os.IsNotExist(err) {
+			// Multiple arguments can name the same input.
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if current.Mode()&fs.ModeSymlink != 0 || os.SameFile(current, out) {
+			continue
+		}
+		if !os.SameFile(original, current) || current.Size() != original.Size() || !current.ModTime().Equal(original.ModTime()) {
+			return fmt.Errorf("input changed during merge: %s", name)
+		}
+		if err := os.Remove(name); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
 
 // Files walks dir recursively and returns file paths that match pattern.
 //
 // If pattern is non-empty it is treated as a regular expression and matched
 // against the walked path. If pattern is empty, all files are returned. If
 // exclude is non-empty, that path is skipped from the returned results. The
-// exclusion check canonicalizes walked paths and exclude with symlink
-// evaluation so relative `-o` values are handled consistently. Missing excluded
-// paths are resolved through their canonical parent, but other canonicalization
-// errors are returned.
+// exclusion check compares existing file identities, including links.
+// Missing paths are resolved through their canonical parent when possible.
+// Files rejects directories that change identity when cleaned.
 func Files(dir, pattern, exclude string) ([]string, error) {
 	re, err := regex(pattern)
 	if err != nil {
 		return nil, err
 	}
 
-	excluded, err := abs(exclude)
+	if err := validateDirectory(dir); err != nil {
+		return nil, err
+	}
+	parent, _ := filepath.Split(exclude)
+	if err := validateDirectory(parent); err != nil {
+		return nil, err
+	}
+
+	output, missingOutput, err := resolve(exclude, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -37,13 +83,13 @@ func Files(dir, pattern, exclude string) ([]string, error) {
 			return nil
 		}
 
-		if excluded != "" {
-			normalized, err := abs(path)
+		if exclude != "" {
+			input, missingInput, err := resolve(path, info)
 			if err != nil {
 				return err
 			}
 
-			if normalized == excluded {
+			if os.SameFile(input, output) || (missingOutput != "" && missingInput == missingOutput) {
 				return nil
 			}
 		}
@@ -58,35 +104,60 @@ func Files(dir, pattern, exclude string) ([]string, error) {
 	return files, err
 }
 
-func abs(path string) (string, error) {
-	if len(path) == 0 {
-		return "", nil
+// Walk joins child names and Dir chooses the output staging directory using
+// cleaned paths. Cleaning a symlink followed by .. can select a different tree.
+func validateDirectory(dir string) error {
+	clean := filepath.Clean(dir)
+	if dir == "" || dir == clean {
+		return nil
+	}
+
+	original, err := os.Stat(dir)
+	if os.IsNotExist(err) {
+		// Discovery and output commit report missing directories.
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	current, err := os.Stat(clean)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(original, current) {
+		return fmt.Errorf("ambiguous directory: %s and %s refer to different locations", dir, clean)
+	}
+
+	return nil
+}
+
+// Resolve existing files by identity before constructing an absolute path.
+// Abs can resolve .. against a symlinked working directory differently from
+// Open. Only missing files need a canonical path for comparison.
+func resolve(path string, info fs.FileInfo) (fs.FileInfo, string, error) {
+	if path == "" || (info != nil && info.Mode()&fs.ModeSymlink == 0) {
+		return info, "", nil
+	}
+
+	info, err := os.Stat(path)
+	if !os.IsNotExist(err) {
+		return info, "", err
 	}
 
 	absolute, err := filepath.Abs(path)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
 
-	canonical, err := filepath.EvalSymlinks(absolute)
+	dir, err := filepath.EvalSymlinks(filepath.Dir(absolute))
+	if os.IsNotExist(err) {
+		return nil, absolute, nil
+	}
 	if err != nil {
-		if !os.IsNotExist(err) {
-			return "", err
-		}
-
-		return filepath.Join(canonicalDir(absolute), filepath.Base(absolute)), nil
+		return nil, "", err
 	}
-
-	return canonical, nil
-}
-
-func canonicalDir(path string) string {
-	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
-	if err != nil {
-		return filepath.Dir(path)
-	}
-
-	return dir
+	return nil, filepath.Join(dir, filepath.Base(absolute)), nil
 }
 
 func regex(pattern string) (*regexp.Regexp, error) {
