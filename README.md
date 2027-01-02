@@ -56,6 +56,8 @@ gocovmerge -help
 Usage of gocovmerge:
   -d string
         directory of files (if missing paths passed in)
+  -delete
+        delete merged input files after saving the output (requires -o)
   -o string
         output file (if missing stdout)
   -p string
@@ -74,7 +76,8 @@ are written to stderr so stdout can remain a clean coverage-profile stream.
 
 - If `-d` is provided (non-empty), it **recursively walks** that directory and merges **all files** it finds.
   - If `-p` is also provided, it is treated as a Go **regular expression** and matched against the walked file path. Only matching files are included.
-  - If `-o` points at a file inside that directory, the output path is **excluded** from the discovered inputs. This prevents rerunning the same command from merging the previous output back into the new result.
+  - If you use `-o`, the CLI excludes the current output and any links to that file. Saving replaces the output file. A symlink to the output path follows the replacement, but a hard link still points to the old result. Keep hard links to previous results outside the scanned directory or use `-p` to select only the original shards.
+  - If a symlink followed by `..` makes the input or output directory ambiguous, the command stops before merging. Use a direct path to the intended directory.
   - Any positional paths after the flags are ignored while `-d` is set.
 - If `-d` is **not** provided, it merges the remaining **positional arguments** as explicit coverage profile paths.
 
@@ -109,6 +112,7 @@ gocovmerge -d ./coverage -p '.*\.cov$' > cover.out
 - The parent directory for `-o` must already exist.
 - If `-o` is not provided, output is written to stdout.
 - With explicit positional arguments, `-o` may point at one of the input files because the input is read before the final output file is written.
+- Inputs are kept by default.
 
 > [!CAUTION]
 > Shell redirection happens before `gocovmerge` starts. If you write stdout into the same directory passed to `-d`, the new output file can be discovered as an input; use `-o` for outputs inside the scanned directory.
@@ -127,6 +131,24 @@ Use stdout with shell redirection:
 gocovmerge -d ./coverage > cover.out
 go tool cover -func=cover.out
 ```
+
+### 🧹 Remove merged inputs with `-delete`
+
+> [!WARNING]
+> Use `-delete` only for disposable profiles in a directory you control. Wait for all writers to finish and keep the files and paths stable until the command exits. In a shared reports directory, use `-p` to select only the profiles you want to remove.
+
+To merge CI shards and keep the result in the same directory, run
+
+```bash
+gocovmerge -d coverage -p '.*\.cov$' -o coverage/final.cov -delete
+```
+
+`-delete` requires `-o` and also works with positional inputs. After saving the output, the command removes regular input files that contributed coverage blocks. It keeps the output, symlinks, empty files and header-only profiles. Passing a file more than once still counts each occurrence.
+
+If parsing, merging or saving fails, cleanup never starts. If cleanup fails, the command reports `output saved but failed to delete inputs` on stderr and exits with status `1`.
+
+> [!WARNING]
+> **Keep the saved output and finish cleanup separately.** Some inputs may already be gone. Rerunning the merge with only the remaining inputs can overwrite the complete result with partial coverage. Restore the full input set before merging again to the same output.
 
 ## 🧭 End-to-end examples
 
@@ -208,8 +230,9 @@ excluding `-o`), there are no profiles to write and the command fails.
 
 ## 📝 Notes
 
+- The CLI parses up to four regular files at once, limited by `GOMAXPROCS`. It merges in input order and opens named pipes only after processing earlier inputs. Set `GOMAXPROCS=1` to parse one file at a time when memory is limited.
 - The merged output is a standard Go coverage profile: a single `mode: ...` header line followed by block lines.
 - Merging is performed per exact `Profile.FileName` string; within a file:
   - `set` mode merges counts using bitwise OR.
-  - `count` and `atomic` modes merge counts by summing.
+  - `count` and `atomic` modes merge counts by summing. If adding counts across profiles would exceed the platform's maximum `int`, the merge fails before saving or deleting files.
   - same-position blocks must also agree on `NumStmt`.

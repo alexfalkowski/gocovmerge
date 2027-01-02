@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
+	"math"
 	"sort"
 
 	"golang.org/x/tools/cover"
@@ -32,12 +34,49 @@ var ErrUnsupportedMode = errors.New("unsupported covermode")
 // write.
 var ErrEmptyProfiles = errors.New("empty profiles")
 
-// ParseProfiles parses a coverage profile file produced by `go test -coverprofile`.
+// ParseProfiles parses a coverage profile produced by `go test -coverprofile`.
 //
 // The returned profiles are sorted by filename, and each profile's blocks are
 // sorted by start position using golang.org/x/tools/cover's parser semantics.
-func ParseProfiles(fileName string) ([]*Profile, error) {
-	return cover.ParseProfiles(fileName)
+// A negative count after combining repeated blocks indicates overflow.
+func ParseProfiles(r io.Reader) ([]*Profile, error) {
+	profiles, err := cover.ParseProfilesFromReader(r)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, profile := range profiles {
+		for _, block := range profile.Blocks {
+			if block.Count < 0 {
+				return nil, fmt.Errorf("count overflow in %s:%d.%d", profile.FileName, block.StartLine, block.StartCol)
+			}
+		}
+	}
+
+	return profiles, nil
+}
+
+// Merge combines profiles in the order received and writes the result to out.
+// It takes ownership of each profile and may update its blocks in place.
+// A parse or merge error stops iteration before any output is written.
+func Merge(profiles iter.Seq2[*Profile, error], out io.Writer) error {
+	var merged []*Profile
+	for profile, err := range profiles {
+		if err != nil {
+			return fmt.Errorf("failed to parse profiles: %w", err)
+		}
+
+		merged, err = AddProfile(merged, profile)
+		if err != nil {
+			return fmt.Errorf("failed to add profile: %w", err)
+		}
+	}
+
+	if err := WriteProfiles(merged, out); err != nil {
+		return fmt.Errorf("failed to write profile: %w", err)
+	}
+
+	return nil
 }
 
 // AddProfile inserts p into profiles, merging it with an existing profile for
@@ -52,8 +91,8 @@ func ParseProfiles(fileName string) ([]*Profile, error) {
 // directly when adding a new filename; it does not deep-copy profile data. If a
 // profile with the same FileName already exists, blocks from p are merged into
 // it. Blocks with the same coordinates must also agree on NumStmt; otherwise
-// AddProfile returns an error. Overlapping or otherwise incompatible blocks are
-// rejected.
+// AddProfile returns an error. It also rejects overlapping or otherwise
+// incompatible blocks and sums that exceed math.MaxInt.
 func AddProfile(profiles []*Profile, p *Profile) ([]*Profile, error) {
 	if err := validateMode(p.Mode); err != nil {
 		return nil, err
@@ -188,6 +227,9 @@ func mergeSameBlock(p *Profile, index int, block ProfileBlock) error {
 	case "set":
 		p.Blocks[index].Count |= block.Count
 	case "count", "atomic":
+		if block.Count > math.MaxInt-p.Blocks[index].Count {
+			return fmt.Errorf("count overflow in %s:%d.%d", p.FileName, block.StartLine, block.StartCol)
+		}
 		p.Blocks[index].Count += block.Count
 	default:
 		return fmt.Errorf("%w: %q", ErrUnsupportedMode, p.Mode)
